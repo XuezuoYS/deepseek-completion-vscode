@@ -19,8 +19,9 @@ export class CommitMessageProvider {
 
     /**
      * 生成提交信息
+     * @param repositoryArg 从 SCM 菜单触发时由 VS Code 传入的仓库标识（SourceControl 或 Uri）
      */
-    async generateCommitMessage(): Promise<void> {
+    async generateCommitMessage(repositoryArg?: unknown): Promise<void> {
         console.log('[DeepSeek Commit] 开始生成提交信息');
         const validation = await DeepSeekConfig.validateConfig();
         if (!validation.valid) {
@@ -37,7 +38,7 @@ export class CommitMessageProvider {
             }
 
             const gitAPI = gitExtension.getAPI(1);
-            const repository = gitAPI.repositories[0];
+            const repository = this.resolveRepository(gitAPI, repositoryArg);
 
             if (!repository) {
                 vscode.window.showErrorMessage('未找到 Git 仓库');
@@ -147,6 +148,86 @@ export class CommitMessageProvider {
             }
             vscode.window.showErrorMessage(`生成提交信息失败: ${error.message}`);
         }
+    }
+
+    /**
+     * 选择要生成提交信息的仓库：多仓库时优先当前触发/活动的仓库，
+     * 否则依次选有暂存更改、有工作区更改的仓库，最后退回第一个仓库
+     */
+    private resolveRepository(gitAPI: any, repositoryArg?: unknown): any | undefined {
+        const repositories: any[] = gitAPI.repositories ?? [];
+        if (repositories.length === 0) {
+            return undefined;
+        }
+
+        const explicit = this.findRepositoryByArg(repositories, repositoryArg);
+        if (explicit) {
+            return explicit;
+        }
+
+        const active = this.findRepositoryByActiveEditor(repositories);
+
+        const staged = repositories.filter((repo) => (repo.state?.indexChanges?.length ?? 0) > 0);
+        if (staged.length > 0) {
+            return active && staged.includes(active) ? active : staged[0];
+        }
+
+        const dirty = repositories.filter((repo) => this.hasPendingChanges(repo));
+        if (dirty.length > 0) {
+            return active && dirty.includes(active) ? active : dirty[0];
+        }
+
+        return active ?? repositories[0];
+    }
+
+    /**
+     * 按 SCM 菜单传入的参数（SourceControl 或 Uri）匹配仓库
+     */
+    private findRepositoryByArg(repositories: any[], arg: unknown): any | undefined {
+        if (!arg || typeof arg !== 'object') {
+            return undefined;
+        }
+        const candidate = arg as any;
+        if (typeof candidate.fsPath === 'string') {
+            return repositories.find((repo) => this.isPathInsideRoot(candidate.fsPath, repo.rootUri?.fsPath));
+        }
+        return repositories.find((repo) =>
+            repo.sourceControl === candidate ||
+            (candidate.rootUri && repo.rootUri?.toString() === candidate.rootUri.toString())
+        );
+    }
+
+    /**
+     * 按当前活动编辑器所在文件匹配仓库
+     */
+    private findRepositoryByActiveEditor(repositories: any[]): any | undefined {
+        const activeUri = vscode.window.activeTextEditor?.document.uri;
+        if (!activeUri || activeUri.scheme !== 'file') {
+            return undefined;
+        }
+        return repositories.find((repo) => this.isPathInsideRoot(activeUri.fsPath, repo.rootUri?.fsPath));
+    }
+
+    private isPathInsideRoot(filePath: string, rootPath?: string): boolean {
+        if (!rootPath) {
+            return false;
+        }
+        const normalizedFile = filePath.replace(/\\/g, '/').toLowerCase();
+        const normalizedRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        return normalizedFile === normalizedRoot || normalizedFile.startsWith(`${normalizedRoot}/`);
+    }
+
+    private hasPendingChanges(repo: any): boolean {
+        const state = repo.state;
+        if (!state) {
+            return false;
+        }
+        return [
+            state.indexChanges,
+            state.workingTreeChanges,
+            state.untrackedChanges,
+            state.mergeChanges
+        ].some((changes) => (changes?.length ?? 0) > 0);
     }
 
     /**

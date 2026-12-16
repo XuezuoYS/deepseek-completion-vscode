@@ -56,18 +56,18 @@ export function activate(context: vscode.ExtensionContext) {
     // 初始化提交信息提供器
     const commitProvider = new CommitMessageProvider();
 
-    // 注册生成提交信息命令
+    // 注册生成提交信息命令（SCM 菜单会传入对应仓库，多仓库时据此定位）
     const generateCommitCommand = vscode.commands.registerCommand(
         'deepseek-completion.generateCommitMessage',
-        async () => {
-            await commitProvider.generateCommitMessage();
+        async (repositoryArg?: unknown) => {
+            await commitProvider.generateCommitMessage(repositoryArg);
         }
     );
 
     const generateCommitStagedCommand = vscode.commands.registerCommand(
         'deepseek-completion.generateCommitMessageStaged',
-        async () => {
-            await commitProvider.generateCommitMessage();
+        async (repositoryArg?: unknown) => {
+            await commitProvider.generateCommitMessage(repositoryArg);
         }
     );
 
